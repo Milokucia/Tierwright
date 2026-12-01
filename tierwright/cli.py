@@ -21,6 +21,8 @@
   tw tool [NAME]                                  list / run mined tools
   tw digest PATH                                  cached summary of a file agents re-read
   tw status                                       <= 20 lines; also writes STATUS.md, HANDOFF.md
+  tw msg send --from A --to B|all|owner "text" [--ref PATH] [--kind KIND] | inbox ROLE [--unread] | ack ID [--as ROLE]
+  tw team run NAME [--dry-run] | install | uninstall | list | standup [--no-push] | check
 """
 
 from __future__ import annotations
@@ -383,6 +385,84 @@ def cmd_status(a):
     return 0
 
 
+def cmd_msg(a):
+    from . import mail
+    p = _p()
+    if a.action == "send":
+        if not (a.from_ and a.to and a.text):
+            print('tw msg send --from A --to B|all|owner "text" [--ref PATH] [--kind KIND]')
+            return 2
+        m = mail.send(p, _cfg(p), a.from_, a.to, " ".join(a.text), a.ref, a.kind)
+        print(f"sent {m['id']}" + (" (pushed)" if m.get("pushed") else ""))
+        return 0
+    if a.action == "inbox":
+        if not a.text:
+            print("tw msg inbox ROLE [--unread]")
+            return 2
+        ms = mail.inbox(p, a.text[0], unread=a.unread)
+        for m in ms:
+            print(("  " if m["read"] else "* ") + mail.line(m))
+        if not ms:
+            print("no messages" + (" unread" if a.unread else ""))
+        return 0
+    if not a.text:
+        print("tw msg ack ID [--as ROLE]")
+        return 2
+    for mid in a.text:
+        m = mail.ack(p, mid, a.as_)
+        print(f"acked {m['id']}")
+    return 0
+
+
+def cmd_team(a):
+    from . import team
+    p = _p()
+    cfg = _cfg(p)
+    if a.action == "run":
+        if not a.name:
+            print("tw team run NAME [--dry-run]")
+            return 2
+        r = team.run(p, cfg, a.name, dry=a.dry_run)
+        print(f"{a.name}: {r['outcome']}{' (dry run)' if r['dry'] else ''}, ${r['cost_usd']:.3f}, "
+              f"{r['duration_s']}s, posted {len(r['posted'])}, acked {len(r['acked'])}")
+        for e in r["errors"]:
+            print(f"  error: {e}")
+        return 0 if r["outcome"] == "ok" else 1
+    if a.action == "check":
+        t = team.load(p, cfg)
+        print(f"team.yaml ok: {len(t['employees'])} employees, shares "
+              f"{sum(e['budget_share'] for e in t['employees']):.2f} of ${cfg['budgets']['per_day_usd']}/day")
+        return 0
+    if a.action == "install":
+        for x in team.install(p, cfg):
+            print(x)
+        return 0
+    if a.action == "uninstall":
+        gone = team.uninstall(p)
+        print("removed " + (", ".join(gone) if gone else "nothing"))
+        return 0
+    if a.action == "list":
+        print("\n".join(team.listing(p, cfg)))
+        return 0
+    r = team.standup(p, cfg, push=not a.no_push)
+    print(r["text"], end="")
+    print(r["line"] + (" (pushed)" if r["pushed"] else ""))
+    return 0
+
+
+def _msg_args(s):
+    s.add_argument("action", choices=["send", "inbox", "ack"])
+    s.add_argument("text", nargs="*", help="send: the message; inbox: ROLE; ack: ID...")
+    s.add_argument("--from", dest="from_")
+    s.add_argument("--to")
+    s.add_argument("--ref")
+    s.add_argument("--kind", default="info", choices=["task", "done", "blocked", "review", "info"])
+    s.add_argument("--unread", action="store_true")
+    s.add_argument("--as", dest="as_", help="ack: the reader (needed for messages to all)")
+    s.set_defaults(f=cmd_msg, cmd="msg")
+    return s
+
+
 def build() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="tw", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -502,6 +582,15 @@ def build() -> argparse.ArgumentParser:
     s.set_defaults(f=cmd_digest)
 
     sp.add_parser("status", help="<= 20 lines; writes STATUS.md and HANDOFF.md").set_defaults(f=cmd_status)
+
+    _msg_args(sp.add_parser("msg", help="the team message board: send, inbox, ack"))
+
+    s = sp.add_parser("team", help="scheduled employees from team.yaml")
+    s.add_argument("action", choices=["run", "install", "uninstall", "list", "standup", "check"])
+    s.add_argument("name", nargs="?")
+    s.add_argument("--dry-run", action="store_true", help="print the prompt; one cheap T1 test call")
+    s.add_argument("--no-push", action="store_true", help="standup: no Pushover line")
+    s.set_defaults(f=cmd_team)
     return ap
 
 
@@ -509,12 +598,16 @@ def main(argv: list[str] | None = None) -> int:
     from .project import ProjectError
     from .contract import ContractError
     from .router import BudgetExceeded, CallFailed
+    import subprocess
     argv = list(sys.argv[1:] if argv is None else argv)
     extra = []
     if argv[:1] == ["submit"] and "--" in argv:   # tw submit JOB [--name N] -- ARGS for submit_cmd
         i = argv.index("--")
         argv, extra = argv[:i], argv[i + 1:]
-    a = build().parse_args(argv)
+    if argv[:1] == ["msg"]:     # message text may follow the options: parse intermixed
+        a = _msg_args(argparse.ArgumentParser(prog="tw msg")).parse_intermixed_args(argv[1:])
+    else:
+        a = build().parse_args(argv)
     a.extra = extra
     if a.cmd == "rule" and a.action in ("add", "backtest"):
         miss = [k for k in ("name", "rule_action", "cls", "incident") if not getattr(a, k)]
@@ -526,7 +619,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         return a.f(a)
-    except (ProjectError, ContractError, BudgetExceeded, CallFailed, FileNotFoundError, ValueError) as e:
+    except (ProjectError, ContractError, BudgetExceeded, CallFailed, FileNotFoundError, ValueError,
+            subprocess.TimeoutExpired) as e:
         print(f"tw: {e}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

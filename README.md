@@ -347,7 +347,8 @@ result, and each runs on the cheapest model that fits:
 | `/tw-mine` | top mined proposals, installs nothing | Sonnet |
 | `/tw-mine-apply ID` | install one proposal | Haiku |
 
-It also installs the subagents `tw-status` (Haiku), `tw-ops` (Sonnet), and
+It also installs the subagents `tw-status` (Haiku), `tw-ops` (Sonnet), `tw-team-t1` / `-t2` / `-t3`
+(scheduled employees, see `tw team`), and
 `tw-builder-t1` / `-t2` / `-t3` (Haiku / Sonnet / Opus). Agent frontmatter fixes
 one model per agent, so there is one builder per tier: `tw step show` prints
 `# builder: tw-builder-t2 (sonnet, step tier T2)` first, and `/tw-step` hands
@@ -367,6 +368,69 @@ gate passes". Files you have edited are never overwritten; `tw init --templates`
 adds missing ones to an existing project, and `tw init --templates --force`
 also rewrites the `tw-builder*` / `tw-task*` agents (use it after changing
 `agents.push`).
+
+## An agent team: `tw msg` and `tw team`
+
+Scheduled employees with roles, a daily rhythm and a message board. Each one
+is a `team.yaml` entry (project root) with a charter (what it owns, what it
+must never do), a tier, a backend, a Claude Code agent to run as, a systemd
+`OnCalendar` schedule, max runs per day, a share of `budgets.per_day_usd`, its
+allowed paths, and, for an employee that writes code, one fixed worktree and
+topic branch reused every run (added on its first real run, never one per task).
+
+```yaml
+version: 1
+timezone: America/Denver          # schedules and "today"
+env_file: .env                    # optional KEY=VALUE (API key, Pushover) for runs and units
+report_to: lead                   # gets "run ended without a message" notices
+rules: ["no polling; every job has a timeout and an output contract"]
+employees:
+  - name: builder
+    charter: "Does one task from its inbox. Never pushes main."
+    tier: T3
+    backend: subscription         # claude -p --agent (tools) | api (no tools: context only)
+    agent: tw-team-t3             # installed by `tw init --templates`
+    schedule: ["*-*-* 09:00:00", "*-*-* 14:00:00"]
+    max_runs_per_day: 2
+    budget_share: 0.3
+    timeout_min: 90
+    writes_code: true
+    worktree: /home/me/wt/builder
+    branch: team/builder
+    base: origin/main
+    allowed_paths: [src/, tests/]   # changes elsewhere fail the run
+    context: ["git log -5 --oneline"]   # read-only output joined to the prompt
+    claude_args: ["--permission-mode", "acceptEdits"]
+```
+
+```
+tw msg send --from A --to B|all|owner "text" [--ref PATH] [--kind task|done|blocked|review|info]
+tw msg inbox ROLE [--unread]      tw msg ack ID [--as ROLE]
+tw team check                     validate team.yaml
+tw team run NAME [--dry-run]      one run now (what the timer runs)
+tw team install|uninstall|list    systemd user units; list = runs today, $ today, unread, next fire
+tw team standup [--no-push]       today's digest into STATUS.md + one Pushover line
+```
+
+- **Messages** are one line, at most 600 characters (detail goes in a file
+  passed as `--ref`), stored append-only in `.tierwright/mail/`. A message to
+  `all` is acked per reader. A `blocked` message to `owner` also goes to
+  Pushover.
+- **A run** takes a lock (no overlap), checks runs today and the budget (its
+  share, and the backend's own daily budget; refused with a ledger line, never
+  moved), builds the prompt (charter, team rules, unread inbox, `tw status`,
+  goal and open step, context commands), runs with a hard timeout (the process
+  group is killed), posts the messages in the answer's JSON, and records the
+  run in `runs/` (so `tw spend` and budgets see it), `.tierwright/team/runs.jsonl`
+  and the ledger. The inbox it read is acked only when the run succeeds. A run
+  that posts no message fails, and a `blocked` notice goes to `report_to`.
+- **`--dry-run`** prints the prompt and makes one T1 call (at most $0.25) that
+  must answer with a `dry-run ok` message. The message is posted dry and acked
+  at once, the inbox is not acked, and dry runs do not count toward runs/day.
+- **Units** are `tw-team-<project>-<name>.service/.timer`, with
+  `OnCalendar=... <timezone>` and `Persistent=true`. `install` checks every
+  schedule with `systemd-analyze calendar` first and removes units of
+  employees no longer listed.
 
 ## `tw spend`: model calls and agents
 
@@ -389,6 +453,7 @@ tw watch [JOB --until COND | JOB --clear]
 tw contract [lint FILE...]   tw rule list|add|backtest   tw ask ROLE [FILE]
 tw route [ROLE]   tw spend [--days N]   tw ledger [dnr]   tw status   tw init --templates
 tw mine [apply ID]   tw tool [NAME]   tw digest PATH
+tw msg send|inbox|ack   tw team run|install|uninstall|list|standup|check
 ```
 
 A walk-through with no model calls is in `examples/hello/`.
@@ -400,11 +465,12 @@ A walk-through with no model calls is in `examples/hello/`.
 | `tierwright.yaml` | yes | backend, budgets, tiers, role overrides, agents.push, hooks, queue, contract dialect |
 | `goal.yaml` | yes | the goal and its done bar |
 | `steps/` | yes | the step ladder |
+| `team.yaml` | yes | the agent team roster |
 | `.tierwright/ledger.jsonl` | yes | every attempt and verdict |
 | `.tierwright/rules.yaml`, `roles/` | yes | project triage rules, frozen role prompts |
 | `.tierwright/tools/`, `tools.yaml`, `digests/` | yes | mined tools and digests |
 | `GAP.md`, `STATUS.md`, `HANDOFF.md`, `MINE.md`, `owner-queue.md` | your call | written by code |
-| `.tierwright/{queue,logs,briefs,runs,attention,trends,tune}`, `watches.json` | no | runtime state |
+| `.tierwright/{queue,logs,briefs,runs,attention,trends,tune,mail,team}`, `watches.json` | no | runtime state |
 
 ## Develop
 

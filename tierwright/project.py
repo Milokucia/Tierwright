@@ -27,7 +27,7 @@ CONFIG = "tierwright.yaml"
 STATE = ".tierwright"
 IGNORED = ["queue/", "logs/", "events.jsonl", "events.cursor", "briefs/",
            "attention/", "runs/", "map.json", "inventory.json", "mine.json",
-           "trends/", "tune/", "watches.json"]
+           "trends/", "tune/", "watches.json", "mail/", "team/"]
 
 
 class ProjectError(Exception):
@@ -35,6 +35,12 @@ class ProjectError(Exception):
 
 
 def find_root(start: str | os.PathLike | None = None) -> Path:
+    """The project holding `tierwright.yaml` at or above `start` (default: the cwd).
+    With no `start`, TIERWRIGHT_ROOT wins when it names a project: `tw team run`
+    sets it so an employee working in a git worktree still reaches the board."""
+    env = os.environ.get("TIERWRIGHT_ROOT")
+    if start is None and env and (Path(env) / CONFIG).exists():
+        return Path(env).resolve()
     p = Path(start or os.getcwd()).resolve()
     for d in [p, *p.parents]:
         if (d / CONFIG).exists():

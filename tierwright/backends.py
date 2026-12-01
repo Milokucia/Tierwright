@@ -136,6 +136,8 @@ class Api:
             return Result(None, "", error=f"API {e.status_code}: {e.message}")
         except anthropic.APIConnectionError as e:
             return Result(None, "", error=f"connection: {e}")
+        except anthropic.AnthropicError as e:      # e.g. CredentialsError: no usable credential
+            return Result(None, "", error=f"{type(e).__name__}: {str(e)[:300]}")
         u = resp.usage
         usage = {"input_tokens": u.input_tokens, "output_tokens": u.output_tokens,
                  "cache_read_input_tokens": u.cache_read_input_tokens or 0,

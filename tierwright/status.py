@@ -50,7 +50,13 @@ def lines(p: Project) -> list[str]:
 def write(p: Project) -> str:
     ls = lines(p)
     txt = "\n".join(ls) + "\n"
-    (p.root / "STATUS.md").write_text("```\n" + txt + "```\n")
+    st = p.root / "STATUS.md"
+    keep = ""                       # `tw team standup` owns its section; keep it
+    if st.exists():
+        import re
+        m = re.search(r"<!-- tw team standup -->.*?<!-- /tw team standup -->\n?", st.read_text(), re.S)
+        keep = "\n" + m.group(0) if m else ""
+    st.write_text("```\n" + txt + "```\n" + keep)
     cur = steps.current(p)
     handoff = ["# HANDOFF", "", f"Written by `tw status` {stamp()} UTC. Read this, not history.", "",
                "```", *ls, "```", ""]

@@ -56,6 +56,11 @@ ROLES = {
 
 PROBE = obj({"ok": {"type": "boolean"}})
 
+# A team employee's final answer (team.py): the messages it posts, a short note.
+TEAM_RUN = obj({"messages": arr(obj({
+    "to": S, "kind": {"type": "string", "enum": ["task", "done", "blocked", "review", "info"]},
+    "text": S, "ref": S})), "note": S})
+
 
 def get(role: str) -> dict:
     if role not in ROLES:

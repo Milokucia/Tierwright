@@ -59,13 +59,13 @@ def _push_policy(p: Project) -> str:
 
 
 def _owned(name: str) -> bool:
-    return name.startswith(("tw-builder", "tw-task"))
+    return name.startswith(("tw-builder", "tw-task", "tw-team"))
 
 
 def templates(p: Project, force_agents: bool = False) -> list[str]:
     """Install the role prompts, subagents and slash commands that are missing.
     Existing files (possibly edited) are never overwritten, except that
-    force_agents rewrites the tw-builder* and tw-task* agents. Builder and task
+    force_agents rewrites the tw-builder*, tw-task* and tw-team* agents. Builder, task and team
     agents are rendered from agents.push."""
     wrote = []
     push = PUSH_TEXT[_push_policy(p)]

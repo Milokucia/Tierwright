@@ -34,6 +34,8 @@ Be short. Answer, then stop. Say what changed and what to run.
 | `hooks` | Claude Code guards |
 | `init` | `tw init` |
 | `status` | `tw status` |
+| `mail` | `tw msg`: the team message board (append-only) |
+| `team` | `tw team`: team.yaml employees, runs, systemd timers, standup |
 | `cli` | the `tw` command |
 
 Templates (role prompts, subagents, the CLAUDE.md section) live in
